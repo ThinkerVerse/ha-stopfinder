@@ -48,6 +48,7 @@ from .api import (
     Tokens,
     Trip,
 )
+from .field_trip import FieldTripTracker
 from .const import (
     ANNOUNCEMENT_LEAD_HOURS,
     ANNOUNCEMENT_POLL_MINUTES,
@@ -57,6 +58,7 @@ from .const import (
     CONF_ANNOUNCEMENT_TRAIL_HOURS,
     CONF_CLIENT_KEYS,
     CONF_GEO_ALERT_POLL_SECONDS,
+    CONF_GROUP_PREFIX,
     CONF_DEVICE_ID,
     CONF_GPS_POLL_SECONDS,
     CONF_LAST_BUS_NUMBERS,
@@ -181,6 +183,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
         self._seen_announcements: set[str] = set()
         self._announcements_primed = False
         self._announcements_polled_at: datetime | None = None
+        self.field_trip = FieldTripTracker(self)
 
     # -- lifecycle ------------------------------------------------------------
 
@@ -197,6 +200,23 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
     async def async_shutdown(self) -> None:
         self._stop_schedule_timer()
         self._stop_gps_polling()
+        self.field_trip.async_shutdown()
+
+    @property
+    def auth_failed(self) -> bool:
+        return self._auth_failed
+
+    @property
+    def group_prefix(self) -> str:
+        """`{clientId}_{dataSourceId}`: the district half of a /gps group name.
+
+        Taken from today's roster, or the last one that had a student in it.
+        """
+        for rider in (self.data or {}).values():
+            sched = rider.schedule
+            if sched.client_id and sched.data_source_id:
+                return f"{sched.client_id}_{sched.data_source_id}"
+        return str(self.entry.data.get(CONF_GROUP_PREFIX) or "")
 
     def _start_schedule_timer(self) -> None:
         if self._unsub_schedule is not None:
@@ -348,6 +368,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
         if self._schedule_interval != self.schedule_tick_interval:
             self._stop_schedule_timer()
             self._start_schedule_timer()
+        self.field_trip.async_apply_options()
 
         if self._unsub_gps is None:
             return  # not polling; the next window will pick up the new value
@@ -413,6 +434,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
             return
         self._auth_failed = True
         self._stop_gps_polling()
+        self.field_trip.stop("auth_failed")
         _LOGGER.warning(
             "Stopfinder rejected the stored credentials; asking for re-authentication"
         )
@@ -498,6 +520,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
         self._roster_refreshed_at = at
         self._persist_bus_numbers()
         self.async_set_updated_data(new_data)
+        self._persist_group_prefix()
 
         for state, change in substitutions:
             _LOGGER.info(
@@ -508,6 +531,13 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
             )
             self._fire_substitution_event(state, change)
             self._notify_substitution(state, change)
+
+    def _persist_group_prefix(self) -> None:
+        prefix = self.group_prefix
+        if prefix and self.entry.data.get(CONF_GROUP_PREFIX) != prefix:
+            self.hass.config_entries.async_update_entry(
+                self.entry, data={**self.entry.data, CONF_GROUP_PREFIX: prefix}
+            )
 
     def _detect_substitutions(
         self, sched: StudentSchedule, at: datetime

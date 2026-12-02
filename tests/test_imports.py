@@ -17,6 +17,10 @@ MODULES = [
     "sf.config_flow",
     "sf.device_tracker",
     "sf.sensor",
+    "sf.field_trip",
+    "sf.field_trip_entity",
+    "sf.text",
+    "sf.button",
 ]
 
 
@@ -125,6 +129,7 @@ def test_options_schema_keys_have_labels() -> None:
         const.CONF_SCHEDULE_TICK_SECONDS,
         const.CONF_ROSTER_REFRESH_MINUTES,
         const.CONF_SUBSTITUTION_NOTIFICATION,
+        const.CONF_FIELD_TRIP_AUTO_STOP_HOURS,
     }
     for path in (component / "strings.json", component / "translations" / "en.json"):
         labels = json.loads(path.read_text())["options"]["step"]["init"]["data"]

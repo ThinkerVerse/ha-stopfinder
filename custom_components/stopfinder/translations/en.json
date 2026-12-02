@@ -41,7 +41,8 @@
           "announcement_poll_minutes": "Minutes between announcement checks",
           "announcement_lead_hours": "Hours before the first trip to start checking announcements",
           "announcement_trail_hours": "Hours after the last trip to keep checking announcements",
-          "schedule_tick_seconds": "Seconds between schedule re-checks"
+          "schedule_tick_seconds": "Seconds between schedule re-checks",
+          "field_trip_auto_stop_hours": "Hours after Start before field trip tracking stops by itself"
         }
       }
     }

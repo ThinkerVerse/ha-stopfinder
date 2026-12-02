@@ -173,4 +173,18 @@ CONF_LAST_BUS_NUMBERS: Final = "last_bus_numbers"
 CONF_SUBSTITUTION_NOTIFICATION: Final = "substitution_notification"
 SUBSTITUTION_NOTIFICATION: Final = True
 
-PLATFORMS: Final = ["device_tracker", "sensor"]
+# --- Field trip (on-demand bus) ---------------------------------------------
+# A bus that is not on the roster, tracked only between Start and Stop. The
+# auto-stop is a safety net so a forgotten tracker does not poll all night.
+FIELD_TRIP_AUTO_STOP_HOURS: Final = 10
+FIELD_TRIP_AUTO_STOP_HOURS_MIN: Final = 1
+FIELD_TRIP_AUTO_STOP_HOURS_MAX: Final = 24
+CONF_FIELD_TRIP_AUTO_STOP_HOURS: Final = "field_trip_auto_stop_hours"
+FIELD_TRIP_BUS_NUMBER_MAX_LENGTH: Final = 16
+# Entry data: the last number typed, so it survives a restart.
+CONF_FIELD_TRIP_BUS_NUMBER: Final = "field_trip_bus_number"
+# Entry data: "{clientId}_{dataSourceId}" from the last roster that had a
+# student, so a field trip can still be looked up on a day the roster is empty.
+CONF_GROUP_PREFIX: Final = "group_prefix"
+
+PLATFORMS: Final = ["button", "device_tracker", "sensor", "text"]

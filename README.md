@@ -110,6 +110,38 @@ only; `x-client-keys` still goes out lowercase, as the app sends it.
   message, sender, read/archived state and id as attributes.
 - **Announcement time** — when it was sent. See [Announcements](#announcements).
 
+## Field trip bus (on demand)
+
+A field trip runs on a bus that is not on your student's roster, so the regular
+trip windows never open for it. The **Field trip bus** device tracks any bus by
+number, but only while you ask it to:
+
+- **Bus number** (`text`) — type the bus number you were given.
+- **Start tracking** (`button`) — begins polling `/gps` for that bus at the same
+  cadence as the regular tracker (*Seconds between position checks*). Pressing
+  it again on the same number extends the auto-stop; on a new number it
+  switches to that bus.
+- **Stop tracking** (`button`) — stops polling. Nothing more is requested.
+- **Location** (`device_tracker`) — the bus's position. Unavailable while
+  stopped and until the first position arrives. While tracking, the last
+  position is kept even after it goes quiet (a parked bus stops reporting), with
+  `status`, `reported_at` and `fix_age_seconds` attributes saying how current
+  it is.
+- **Status** (`sensor`) — *Stopped*, *Searching* (started, nothing back yet),
+  *Reporting*, or *No recent position* (nothing new for 5 minutes).
+
+Safety nets so a forgotten tracker does not poll all night:
+
+- **Auto-stop** after 10 hours by default (*Hours after Start before field trip
+  tracking stops by itself*, 1–24).
+- **A restart stops it.** The bus number is remembered; the running state is not.
+- Editing the number while tracking does not retarget the poll until Start is
+  pressed again, so a half-typed number is never requested.
+
+The `/gps` group name is `{clientId}_{dataSourceId}_{busNumber}`; the first two
+parts are the district's and are taken from your student's roster (and
+remembered, so a day with an empty roster still works).
+
 ## Announcements
 
 District-wide notices, e.g. *"233 running 20 mins late - Bus 242"*. Rare, but
