@@ -112,6 +112,7 @@ def _install_homeassistant_stubs() -> None:
 
     event = _module("homeassistant.helpers.event")
     event.async_track_time_interval = lambda hass, action, interval: (lambda: None)
+    event.async_call_later = lambda hass, delay, action: (lambda: None)
 
     update_coordinator = _module("homeassistant.helpers.update_coordinator")
     T = TypeVar("T")
@@ -157,6 +158,17 @@ def _install_homeassistant_stubs() -> None:
             super().__init__(**kwargs)
 
     device_registry.DeviceInfo = DeviceInfo
+
+    entity_mod = _module("homeassistant.helpers.entity")
+
+    class Entity:
+        def async_on_remove(self, func) -> None:
+            pass
+
+        def async_write_ha_state(self) -> None:
+            pass
+
+    entity_mod.Entity = Entity
 
     entity_platform = _module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
@@ -208,6 +220,24 @@ def _install_homeassistant_stubs() -> None:
 
     device_tracker.SourceType = SourceType
     device_tracker.TrackerEntity = TrackerEntity
+
+    text = _module("homeassistant.components.text")
+
+    class TextMode(Enum):
+        TEXT = "text"
+
+    class TextEntity:
+        pass
+
+    text.TextMode = TextMode
+    text.TextEntity = TextEntity
+
+    button = _module("homeassistant.components.button")
+
+    class ButtonEntity:
+        pass
+
+    button.ButtonEntity = ButtonEntity
 
     if "voluptuous" not in sys.modules:
         try:  # pragma: no cover - real voluptuous is fine too

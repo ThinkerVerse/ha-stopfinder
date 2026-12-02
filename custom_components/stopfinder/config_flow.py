@@ -26,6 +26,7 @@ from .const import (
     CONF_BASE_URI,
     CONF_CLIENT_KEYS,
     CONF_DEVICE_ID,
+    CONF_FIELD_TRIP_AUTO_STOP_HOURS,
     CONF_GEO_ALERT_POLL_SECONDS,
     CONF_GPS_POLL_SECONDS,
     CONF_PASSWORD,
@@ -37,6 +38,9 @@ from .const import (
     CONF_SUBSTITUTION_NOTIFICATION,
     CONF_USERNAME,
     DOMAIN,
+    FIELD_TRIP_AUTO_STOP_HOURS,
+    FIELD_TRIP_AUTO_STOP_HOURS_MAX,
+    FIELD_TRIP_AUTO_STOP_HOURS_MIN,
     GEO_ALERT_POLL_SECONDS,
     GEO_ALERT_POLL_SECONDS_MAX,
     GEO_ALERT_POLL_SECONDS_MIN,
@@ -247,6 +251,10 @@ class StopfinderOptionsFlow(config_entries.OptionsFlow):
             CONF_SUBSTITUTION_NOTIFICATION, SUBSTITUTION_NOTIFICATION
         )
 
+        auto_stop_current = options.get(
+            CONF_FIELD_TRIP_AUTO_STOP_HOURS, FIELD_TRIP_AUTO_STOP_HOURS
+        )
+
         hours = vol.All(
             vol.Coerce(int),
             vol.Range(
@@ -308,6 +316,15 @@ class StopfinderOptionsFlow(config_entries.OptionsFlow):
                         vol.Range(
                             min=SCHEDULE_TICK_SECONDS_MIN,
                             max=SCHEDULE_TICK_SECONDS_MAX,
+                        ),
+                    ),
+                    vol.Required(
+                        CONF_FIELD_TRIP_AUTO_STOP_HOURS, default=auto_stop_current
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(
+                            min=FIELD_TRIP_AUTO_STOP_HOURS_MIN,
+                            max=FIELD_TRIP_AUTO_STOP_HOURS_MAX,
                         ),
                     ),
                 }

@@ -23,9 +23,18 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_SUBSCRIBER_ID, DOMAIN, GPS_STATUSES
+from .const import (
+    CONF_SUBSCRIBER_ID,
+    DOMAIN,
+    GPS_NOT_AVAILABLE,
+    GPS_SEARCHING,
+    GPS_STATUSES,
+    GPS_VALID,
+)
 from .api import Announcement
 from .coordinator import RiderState, StopfinderCoordinator
+from .field_trip import STATUS_STOPPED
+from .field_trip_entity import FieldTripEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -196,6 +205,7 @@ async def async_setup_entry(
     # than being duplicated onto every student.
     for desc in ANNOUNCEMENT_SENSORS:
         entities.append(StopfinderAnnouncementSensor(coordinator, desc))
+    entities.append(FieldTripStatusSensor(coordinator))
     async_add_entities(entities)
 
 
@@ -341,3 +351,50 @@ class StopfinderAnnouncementSensor(
         if announcement is None or attrs_fn is None:
             return {}
         return attrs_fn(announcement)
+
+
+# ---------------------------------------------------------------------------
+# field trip
+# ---------------------------------------------------------------------------
+
+_FIELD_TRIP_STATUS_TEXT = {
+    STATUS_STOPPED: "Stopped",
+    GPS_SEARCHING: "Searching",
+    GPS_VALID: "Reporting",
+    GPS_NOT_AVAILABLE: "No recent position",
+}
+
+
+class FieldTripStatusSensor(FieldTripEntity, SensorEntity):
+    """Whether the field trip bus is being tracked, and how current it is.
+
+    The tracker entity is unavailable until the first position arrives, so this
+    is where "Searching" (started, nothing back yet) shows up.
+    """
+
+    _attr_name = "Status"
+    _attr_icon = "mdi:bus-clock"
+
+    def __init__(self, coordinator: StopfinderCoordinator) -> None:
+        super().__init__(coordinator, "status")
+
+    @property
+    def native_value(self) -> str:
+        status = self.tracker.status()
+        return _FIELD_TRIP_STATUS_TEXT.get(status, status)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        tracker = self.tracker
+        attrs: dict[str, object] = {
+            "bus_number": tracker.tracking_bus or tracker.bus_number,
+        }
+        if tracker.last_polled_at is not None:
+            attrs["last_polled_at"] = tracker.last_polled_at.isoformat()
+        if tracker.fix is not None:
+            attrs["reported_at"] = tracker.fix.fix_time.isoformat()
+        if tracker.stops_at is not None:
+            attrs["auto_stop_at"] = tracker.stops_at.isoformat()
+        if tracker.stop_reason:
+            attrs["stop_reason"] = tracker.stop_reason
+        return attrs
