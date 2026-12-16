@@ -51,11 +51,18 @@ def _stop_attrs(trip, pickup: bool) -> dict[str, Any]:
     """Which stop a scheduled time refers to."""
     if trip is None:
         return {}
+    scheduled = trip.pickup_time if pickup else trip.dropoff_time
     return {
         "stop": trip.pickup_stop_name if pickup else trip.dropoff_stop_name,
         "trip": trip.name,
         "bus_number": trip.bus_number,
         "to_school": trip.to_school,
+        # Where the time came from: the timetable, the district's own shift
+        # (adjustMinutes) and the delayed start set in Home Assistant. Recorded
+        # in history, so a delay day shows whether the district moved the trip.
+        "scheduled_time": scheduled.isoformat() if scheduled else None,
+        "district_adjust_minutes": trip.adjust_minutes,
+        "delayed_start_minutes": trip.delay_minutes,
     }
 
 

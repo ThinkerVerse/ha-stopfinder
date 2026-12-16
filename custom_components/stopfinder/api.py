@@ -163,13 +163,26 @@ class Trip:
     # "(+1)"/"(-1)") would otherwise leave us with a window skewed by that many
     # minutes.
     adjust_minutes: int = 0
+    # A delay set in Home Assistant for today (a snow delay the district never
+    # put into the schedule). Applied alongside adjustMinutes rather than on top
+    # of it: if the district does shift the trip as well, the larger of the two
+    # wins, so a two-hour delay entered in both places is still two hours.
+    delay_minutes: int = 0
+
+    @property
+    def shift_minutes(self) -> int:
+        """How far the whole trip is moved from its scheduled times."""
+        if not self.delay_minutes:
+            # adjustMinutes alone, which may move a trip earlier.
+            return self.adjust_minutes
+        return max(self.adjust_minutes, self.delay_minutes)
 
     @property
     def window_start(self) -> datetime:
         """Start of the polling window."""
         return (
             self.start_time
-            + timedelta(minutes=self.adjust_minutes)
+            + timedelta(minutes=self.shift_minutes)
             - timedelta(minutes=self.before_trip_min)
         )
 
@@ -178,7 +191,7 @@ class Trip:
         """End of the polling window."""
         return (
             self.finish_time
-            + timedelta(minutes=self.adjust_minutes)
+            + timedelta(minutes=self.shift_minutes)
             + timedelta(minutes=self.after_trip_min)
         )
 
@@ -188,27 +201,27 @@ class Trip:
 
     @property
     def adjusted_start_time(self) -> datetime:
-        """Route start with adjustMinutes applied, before before/after padding."""
-        return self.start_time + timedelta(minutes=self.adjust_minutes)
+        """Route start with the shift applied, before before/after padding."""
+        return self.start_time + timedelta(minutes=self.shift_minutes)
 
     @property
     def adjusted_finish_time(self) -> datetime:
-        """Route finish with adjustMinutes applied."""
-        return self.finish_time + timedelta(minutes=self.adjust_minutes)
+        """Route finish with the shift applied."""
+        return self.finish_time + timedelta(minutes=self.shift_minutes)
 
     @property
     def adjusted_pickup_time(self) -> datetime | None:
-        """Pickup time with adjustMinutes applied, as the app's display does."""
+        """Pickup time with the shift applied, as the app's display does."""
         if self.pickup_time is None:
             return None
-        return self.pickup_time + timedelta(minutes=self.adjust_minutes)
+        return self.pickup_time + timedelta(minutes=self.shift_minutes)
 
     @property
     def adjusted_dropoff_time(self) -> datetime | None:
-        """Dropoff time with adjustMinutes applied."""
+        """Dropoff time with the shift applied."""
         if self.dropoff_time is None:
             return None
-        return self.dropoff_time + timedelta(minutes=self.adjust_minutes)
+        return self.dropoff_time + timedelta(minutes=self.shift_minutes)
 
     @property
     def has_vehicle(self) -> bool:
@@ -643,6 +656,26 @@ def _parse_gps(data: dict[str, Any] | None) -> GpsFix | None:
         return None
 
 
+_TIMING_HINTS = ("time", "adjust", "delay", "late", "offset", "shift")
+
+
+def _log_trip_timing(trip: dict[str, Any]) -> None:
+    """Log every timing-looking field of a trip, parsed or not.
+
+    How a district publishes a delayed start is not known: on the one snow
+    delay observed, adjustMinutes stayed at 0 while the bus ran two hours
+    late. Debug logging on a delay day shows whether some other field moved.
+    """
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    timing = {
+        key: value
+        for key, value in trip.items()
+        if any(hint in key.lower() for hint in _TIMING_HINTS)
+    }
+    _LOGGER.debug("Trip %s timing fields: %s", trip.get("id"), timing)
+
+
 def _parse_students(data: list[dict], day: date) -> list[StudentSchedule]:
     out: list[StudentSchedule] = []
     for day_block in data:
@@ -653,6 +686,7 @@ def _parse_students(data: list[dict], day: date) -> list[StudentSchedule]:
             tz_min = float(sched.get("timeZoneMinutes", 0.0))
             trips: list[Trip] = []
             for t in sched.get("trips", []):
+                _log_trip_timing(t)
                 start = _parse_dt(t.get("startTime"), tz_min)
                 finish = _parse_dt(t.get("finishTime"), tz_min)
                 if start is None or finish is None:

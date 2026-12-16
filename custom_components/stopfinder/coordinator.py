@@ -59,6 +59,7 @@ from .const import (
     CONF_CLIENT_KEYS,
     CONF_GEO_ALERT_POLL_SECONDS,
     CONF_GROUP_PREFIX,
+    CONF_DELAYED_START,
     CONF_DEVICE_ID,
     CONF_GPS_POLL_SECONDS,
     CONF_LAST_BUS_NUMBERS,
@@ -474,6 +475,11 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
         at = now or datetime.now(timezone.utc)
         rolled_over = self._schedule_day != date.today()
 
+        if rolled_over:
+            self._expire_delayed_start()
+        for sched in schedules:
+            self._apply_delayed_start(sched)
+
         new_data: dict[int, RiderState] = {}
         substitutions: list[tuple[RiderState, Substitution]] = []
         for sched in schedules:
@@ -489,6 +495,11 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
                 ),
                 district=self.district,
             )
+            # Work out the running trip before the new state is published.
+            # Left at None, every listener would see "no trip" for the instant
+            # between this refresh and the next recompute, and the GPS status
+            # would flip to unknown and back on every in-window re-read.
+            state.active_trip = _rider_active_trip(sched, at)
             for change in self._detect_substitutions(sched, at):
                 state.substitution = change
                 # The position we are holding belongs to the bus that just came
@@ -531,6 +542,58 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
             )
             self._fire_substitution_event(state, change)
             self._notify_substitution(state, change)
+
+    # -- delayed start --------------------------------------------------------
+
+    @property
+    def delayed_start_minutes(self) -> int:
+        """Today's delayed start, or 0. Yesterday's setting has lapsed."""
+        stored = self.entry.data.get(CONF_DELAYED_START) or {}
+        if stored.get("day") != date.today().isoformat():
+            return 0
+        try:
+            return max(0, int(stored.get("minutes") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _apply_delayed_start(self, sched: StudentSchedule) -> None:
+        """Move the to-school trips; a delayed start leaves dismissal alone."""
+        minutes = self.delayed_start_minutes
+        for trip in sched.trips:
+            trip.delay_minutes = minutes if trip.to_school else 0
+
+    def _expire_delayed_start(self) -> None:
+        """Drop a delay left over from an earlier day from the entry."""
+        stored = self.entry.data.get(CONF_DELAYED_START)
+        if stored and stored.get("day") != date.today().isoformat():
+            data = {**self.entry.data}
+            data.pop(CONF_DELAYED_START, None)
+            self.hass.config_entries.async_update_entry(self.entry, data=data)
+
+    async def async_set_delayed_start(self, minutes: int) -> None:
+        """Delay today's to-school trips by `minutes` (0 clears it).
+
+        Takes effect at once: a window that has opened on the normal schedule
+        closes, and the later one opens when the delayed bus is due.
+        """
+        minutes = max(0, int(minutes))
+        data = {**self.entry.data}
+        if minutes:
+            data[CONF_DELAYED_START] = {
+                "day": date.today().isoformat(),
+                "minutes": minutes,
+            }
+        else:
+            data.pop(CONF_DELAYED_START, None)
+        self.hass.config_entries.async_update_entry(self.entry, data=data)
+        _LOGGER.info("Delayed start for today set to %s minutes", minutes)
+
+        for rider in (self.data or {}).values():
+            self._apply_delayed_start(rider.schedule)
+            # A position held from the normal-schedule window may be the bus
+            # sitting in the lot; it is not this trip's.
+            rider.fix = None
+        await self._async_schedule_tick(datetime.now(timezone.utc))
 
     def _persist_group_prefix(self) -> None:
         prefix = self.group_prefix
@@ -626,10 +689,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
     def _recompute_active_trips(self, now: datetime) -> None:
         """Re-evaluate which trip is running. Local work, no requests."""
         for rider in (self.data or {}).values():
-            if not rider.schedule.display_vehicle_on_map:
-                rider.active_trip = None
-                continue
-            rider.active_trip = _active_trip(rider.schedule.trips, now)
+            rider.active_trip = _rider_active_trip(rider.schedule, now)
 
     async def _async_schedule_tick(self, now: datetime | None = None) -> None:
         """Decide whether a window is open. Makes no network call of its own.
@@ -658,7 +718,24 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
         self._recompute_active_trips(now)
         self.async_update_listeners()
 
-        if self._groups_to_poll():
+        groups = self._groups_to_poll()
+        if not groups and self._in_announcement_window(now) and self._roster_due(now):
+            # Outside a trip but inside the school-day bracket: re-read the
+            # schedule, so a delay the district publishes after midnight moves
+            # the windows before the bus runs rather than the next day.
+            try:
+                await self._ensure_token()
+                await self._refresh_schedule(now)
+                self._recompute_active_trips(now)
+                self.async_update_listeners()
+                groups = self._groups_to_poll()
+            except ConfigEntryAuthFailed:
+                self._handle_auth_failure()
+                return
+            except Exception as err:  # noqa: BLE001 - retry on a later tick
+                _LOGGER.debug("Roster refresh failed: %s", err)
+
+        if groups:
             if self._start_gps_polling():
                 # Window just opened. Clear the in-window clocks so the first
                 # tick fetches immediately instead of waiting out an interval —
@@ -966,6 +1043,13 @@ def _is_newer(alert: GeoAlert, current: GeoAlert | None) -> bool:
     if alert.sent_on and current.sent_on:
         return alert.sent_on >= current.sent_on
     return True
+
+
+def _rider_active_trip(schedule: StudentSchedule, now: datetime) -> Trip | None:
+    """The trip to track for one student, or None if the map is hidden."""
+    if not schedule.display_vehicle_on_map:
+        return None
+    return _active_trip(schedule.trips, now)
 
 
 def _active_trip(trips: list[Trip], now: datetime) -> Trip | None:

@@ -21,6 +21,7 @@ MODULES = [
     "sf.field_trip_entity",
     "sf.text",
     "sf.button",
+    "sf.select",
 ]
 
 

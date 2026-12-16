@@ -89,7 +89,10 @@ goal, the hub is the way — the details above are the map.
   student's* stop, from `pickUpTime` / `dropOffTime`, with the stop name and trip
   as attributes. These are not the same as the route window: the route may start
   at 07:21 while your stop is at 07:40. Unknown once the day's last trip has
-  passed, since the roster we hold covers today only.
+  passed, since the roster we hold covers today only. Attributes also carry
+  `scheduled_time` (the timetable), `district_adjust_minutes` (the district's
+  own `adjustMinutes`) and `delayed_start_minutes`, so on a delay day the history
+  shows whether the district moved the trip itself.
 
 ### Profile (diagnostic, changes once or twice a school year)
 
@@ -109,6 +112,42 @@ only; `x-client-keys` still goes out lowercase, as the app sends it.
 - **Announcement** — subject of the most recent district notice, with the full
   message, sender, read/archived state and id as attributes.
 - **Announcement time** — when it was sent. See [Announcements](#announcements).
+- **Delayed start** (`select`) — see [Delayed start](#delayed-start).
+
+## Delayed start
+
+On a snow delay the district may not move the trips in the schedule this
+integration reads. On the one delay observed, `adjustMinutes` stayed at 0 while
+the bus ran two hours late, so the tracker watched the normal window, saw only
+the bus idling in the lot, and stopped before the real run began.
+
+**Delayed start** (none, 30 minutes … 3 hours) moves today's **to-school** trips
+later by that much: the tracking window, the GPS status, *Next pickup* and the
+announcement window all follow. Dismissal trips are left alone.
+
+- It takes effect at once. A window that opened on the normal schedule closes,
+  and the delayed one opens when that bus is due.
+- It lapses at midnight, back to *None*. Set it on the morning of the delay
+  (or from an automation that morning); one set the evening before would apply
+  to that evening, not the next day.
+- It does not stack on the district's own shift: if the district does set
+  `adjustMinutes`, the larger of the two is used.
+- It applies to every student on the account.
+
+From an automation:
+
+```yaml
+action: select.select_option
+target:
+  entity_id: select.stopfinder_bartholomew_delayed_start  # yours follows your district
+data:
+  option: "120"
+```
+
+The schedule is also re-read through the school-day bracket (see
+[Nothing is requested outside a window](#nothing-is-requested-outside-a-window)),
+so a delay the district *does* publish in the schedule after midnight moves the
+windows without any setting.
 
 ## Field trip bus (on demand)
 
@@ -342,8 +381,10 @@ a trip is running** and nothing at all outside a window.
 Two timers, and two windows that decide what either may do.
 
 - **The schedule tick** runs always, and is local work: it computes which trips
-  are running. Two things make it reach the network — the roster refresh at day
-  rollover, and announcements when their window is open.
+  are running. Three things make it reach the network — the roster refresh at
+  day rollover, and, while the announcement window is open, announcements and a
+  roster re-read every *Minutes between schedule re-reads* (so a delay published
+  after midnight moves the trip windows before the bus runs).
 - **The in-window timer** is armed only while a *trip* window is open, and
   carries `/gps` every tick plus geo alerts on their own slower clock. Disarmed,
   it is silent.
@@ -351,7 +392,7 @@ Two timers, and two windows that decide what either may do.
 | Window | Bounds | Drives |
 |---|---|---|
 | Trip | `[start − beforeTrip, finish + afterTrip]` | `/gps`, geo alerts |
-| Announcement | `[first start − lead, last finish + trail]` | announcements |
+| Announcement | `[first start − lead, last finish + trail]` | announcements, roster re-read |
 | Neither | — | nothing at all |
 
 The announcement window is deliberately the wider of the two: a *"bus running
@@ -374,7 +415,7 @@ Everything is tunable under **Configure**:
 |---|---|---|
 | Seconds between position checks | 10 | 10–300 |
 | Seconds between geo alert checks | 20 | 10–300 |
-| Minutes between schedule re-reads while a trip is running | 15 | 5–240 |
+| Minutes between schedule re-reads (during trips and school hours) | 15 | 5–240 |
 | Raise a notification when the bus is substituted | on | on/off |
 | Minutes between announcement checks | 15 | 5–1440 |
 | Hours before the first trip to start checking announcements | 3 | 0–12 |
