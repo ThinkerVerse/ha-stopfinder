@@ -489,6 +489,11 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
                 ),
                 district=self.district,
             )
+            # Work out the running trip before the new state is published.
+            # Left at None, every listener would see "no trip" for the instant
+            # between this refresh and the next recompute, and the GPS status
+            # would flip to unknown and back on every in-window re-read.
+            state.active_trip = _rider_active_trip(sched, at)
             for change in self._detect_substitutions(sched, at):
                 state.substitution = change
                 # The position we are holding belongs to the bus that just came
@@ -626,10 +631,7 @@ class StopfinderCoordinator(DataUpdateCoordinator[dict[int, RiderState]]):
     def _recompute_active_trips(self, now: datetime) -> None:
         """Re-evaluate which trip is running. Local work, no requests."""
         for rider in (self.data or {}).values():
-            if not rider.schedule.display_vehicle_on_map:
-                rider.active_trip = None
-                continue
-            rider.active_trip = _active_trip(rider.schedule.trips, now)
+            rider.active_trip = _rider_active_trip(rider.schedule, now)
 
     async def _async_schedule_tick(self, now: datetime | None = None) -> None:
         """Decide whether a window is open. Makes no network call of its own.
@@ -966,6 +968,13 @@ def _is_newer(alert: GeoAlert, current: GeoAlert | None) -> bool:
     if alert.sent_on and current.sent_on:
         return alert.sent_on >= current.sent_on
     return True
+
+
+def _rider_active_trip(schedule: StudentSchedule, now: datetime) -> Trip | None:
+    """The trip to track for one student, or None if the map is hidden."""
+    if not schedule.display_vehicle_on_map:
+        return None
+    return _active_trip(schedule.trips, now)
 
 
 def _active_trip(trips: list[Trip], now: datetime) -> Trip | None:

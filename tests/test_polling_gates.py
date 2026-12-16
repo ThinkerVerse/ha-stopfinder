@@ -605,3 +605,35 @@ class TestSubstitutionNotification:
         assert change.previous_bus_number == "233"
         assert change.bus_number == "242"
         assert change.detected_at == NOW + timedelta(minutes=20)
+
+
+class TestRosterRereadKeepsTheRunningTrip:
+    """A roster re-read mid-trip must not publish a moment of "no trip".
+
+    Seen in the field as the GPS status going unknown and straight back to
+    ValidGPS every time the roster was re-read.
+    """
+
+    def test_listeners_never_see_the_trip_drop(self) -> None:
+        coordinator = _coordinator(trip=OPEN_TRIP)
+        coordinator.data[RIDER_ID].active_trip = OPEN_TRIP
+        seen: list[object] = []
+        publish = coordinator.async_set_updated_data
+
+        def _record(data) -> None:
+            seen.append(data[RIDER_ID].active_trip)
+            publish(data)
+
+        coordinator.async_set_updated_data = _record
+        asyncio.run(coordinator._refresh_schedule(NOW))
+
+        assert seen and seen[0] is not None
+        assert seen[0].trip_id == OPEN_TRIP.trip_id
+
+    def test_a_hidden_map_still_has_no_trip(self) -> None:
+        schedule = _schedule(OPEN_TRIP)
+        schedule.display_vehicle_on_map = False
+        coordinator = _coordinator(trip=OPEN_TRIP, roster=[schedule])
+        asyncio.run(coordinator._refresh_schedule(NOW))
+
+        assert coordinator.data[RIDER_ID].active_trip is None
