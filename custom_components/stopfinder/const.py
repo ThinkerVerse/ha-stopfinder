@@ -187,4 +187,11 @@ CONF_FIELD_TRIP_BUS_NUMBER: Final = "field_trip_bus_number"
 # student, so a field trip can still be looked up on a day the roster is empty.
 CONF_GROUP_PREFIX: Final = "group_prefix"
 
-PLATFORMS: Final = ["button", "device_tracker", "sensor", "text"]
+# --- Delayed start ----------------------------------------------------------
+# A snow delay the district does not put into the schedule: set in Home
+# Assistant, it moves today's to-school trips later, and lapses at midnight.
+# Entry data: {"day": "YYYY-MM-DD", "minutes": n}.
+CONF_DELAYED_START: Final = "delayed_start"
+DELAYED_START_OPTIONS: Final = ["0", "30", "60", "90", "120", "150", "180"]
+
+PLATFORMS: Final = ["button", "device_tracker", "select", "sensor", "text"]

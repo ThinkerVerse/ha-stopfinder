@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 
 from sf.api import GpsFix, StudentSchedule, Trip
 from sf.const import (
+    CONF_DELAYED_START,
     CONF_ANNOUNCEMENT_LEAD_HOURS,
     CONF_ANNOUNCEMENT_POLL_MINUTES,
     CONF_ANNOUNCEMENT_TRAIL_HOURS,
@@ -345,7 +346,10 @@ class TestAnnouncementWindow:
         assert coordinator.api.calls == []
 
         asyncio.run(coordinator._async_schedule_tick(NOW + timedelta(minutes=15)))
-        assert coordinator.api.calls == ["announcements"]
+        # The schedule re-read shares the bracket; only announcements are asserted.
+        assert [c for c in coordinator.api.calls if c != "students"] == [
+            "announcements"
+        ]
 
 
 class TestScheduleTickInterval:
@@ -637,3 +641,141 @@ class TestRosterRereadKeepsTheRunningTrip:
         asyncio.run(coordinator._refresh_schedule(NOW))
 
         assert coordinator.data[RIDER_ID].active_trip is None
+
+
+def _morning_trip() -> Trip:
+    """07:20-08:10, as the observed route. NOW (12:00 UTC) is inside it."""
+    return _trip(
+        start=NOW - timedelta(minutes=10), finish=NOW + timedelta(minutes=40)
+    )
+
+
+class TestDelayedStart:
+    """A snow delay the district never put into the schedule.
+
+    Observed: the bus ran two hours late with adjustMinutes still 0, so the
+    tracker watched the normal window and stopped before the bus set out.
+    """
+
+    def _coordinator(self, *, to_school: bool = True):
+        trip = _morning_trip()
+        trip.to_school = to_school
+        coordinator = _coordinator(trip=trip)
+        coordinator.data[RIDER_ID].active_trip = trip
+        return coordinator
+
+    def test_setting_it_moves_the_window_later(self) -> None:
+        coordinator = self._coordinator()
+        asyncio.run(coordinator.async_set_delayed_start(120))
+
+        trip = coordinator.data[RIDER_ID].schedule.trips[0]
+        assert trip.delay_minutes == 120
+        assert not trip.is_running(NOW)
+        assert trip.is_running(NOW + timedelta(hours=2))
+
+    def test_an_open_window_closes_at_once(self) -> None:
+        coordinator = self._coordinator()
+        asyncio.run(coordinator._async_schedule_tick(NOW))
+        assert coordinator._unsub_gps is not None
+
+        asyncio.run(coordinator.async_set_delayed_start(120))
+
+        assert coordinator._unsub_gps is None
+        assert coordinator.data[RIDER_ID].active_trip is None
+
+    def test_it_is_persisted_for_today(self) -> None:
+        coordinator = self._coordinator()
+        asyncio.run(coordinator.async_set_delayed_start(90))
+
+        assert coordinator.entry.data[CONF_DELAYED_START] == {
+            "day": date.today().isoformat(),
+            "minutes": 90,
+        }
+        assert coordinator.delayed_start_minutes == 90
+
+    def test_it_survives_a_roster_reread(self) -> None:
+        coordinator = self._coordinator()
+        asyncio.run(coordinator.async_set_delayed_start(120))
+
+        asyncio.run(coordinator._refresh_schedule(NOW))
+
+        assert coordinator.data[RIDER_ID].schedule.trips[0].delay_minutes == 120
+
+    def test_yesterdays_delay_has_lapsed(self) -> None:
+        coordinator = self._coordinator()
+        yesterday = date.today() - timedelta(days=1)
+        coordinator.entry.data = {
+            **coordinator.entry.data,
+            CONF_DELAYED_START: {"day": yesterday.isoformat(), "minutes": 120},
+        }
+        assert coordinator.delayed_start_minutes == 0
+
+        coordinator._schedule_day = yesterday  # the next refresh rolls over
+        asyncio.run(coordinator._refresh_schedule(NOW))
+
+        assert CONF_DELAYED_START not in coordinator.entry.data
+        assert coordinator.data[RIDER_ID].schedule.trips[0].delay_minutes == 0
+
+    def test_dismissal_is_not_moved(self) -> None:
+        coordinator = self._coordinator(to_school=False)
+        asyncio.run(coordinator.async_set_delayed_start(120))
+
+        assert coordinator.data[RIDER_ID].schedule.trips[0].delay_minutes == 0
+
+    def test_clearing_it_restores_the_schedule(self) -> None:
+        coordinator = self._coordinator()
+        asyncio.run(coordinator.async_set_delayed_start(120))
+        asyncio.run(coordinator.async_set_delayed_start(0))
+
+        assert CONF_DELAYED_START not in coordinator.entry.data
+        assert coordinator.data[RIDER_ID].schedule.trips[0].is_running(NOW)
+
+    def test_it_does_not_stack_on_the_districts_own_shift(self) -> None:
+        trip = _morning_trip()
+        trip.adjust_minutes = 120
+        trip.delay_minutes = 120
+        assert trip.shift_minutes == 120
+
+    def test_a_district_shift_earlier_still_applies_without_a_delay(self) -> None:
+        trip = _morning_trip()
+        trip.adjust_minutes = -30
+        assert trip.shift_minutes == -30
+
+
+class TestScheduleRereadDuringSchoolHours:
+    """Outside a trip but inside the bracket, the schedule is re-read.
+
+    So a delay the district publishes after the midnight read still moves the
+    window before the bus runs.
+    """
+
+    def test_a_late_published_shift_opens_the_window(self) -> None:
+        # Scheduled two hours ago and over; the district then delays it 2h.
+        earlier = _trip(
+            start=NOW - timedelta(hours=2), finish=NOW - timedelta(hours=1)
+        )
+        coordinator = _coordinator(trip=earlier)
+        coordinator._roster_refreshed_at = NOW - timedelta(hours=1)
+        shifted = _trip(
+            start=NOW - timedelta(hours=2), finish=NOW - timedelta(hours=1)
+        )
+        shifted.adjust_minutes = 120
+        coordinator.api.roster = [_schedule(shifted)]
+
+        asyncio.run(coordinator._async_schedule_tick(NOW))
+
+        assert coordinator.api.calls[0] == "students"
+        assert coordinator._unsub_gps is not None
+        assert "gps" in coordinator.api.calls
+
+    def test_it_is_throttled_to_the_roster_interval(self) -> None:
+        later = _trip(
+            start=NOW + timedelta(hours=2), finish=NOW + timedelta(hours=3)
+        )
+        coordinator = _coordinator(trip=later)  # roster read at NOW
+
+        asyncio.run(coordinator._async_schedule_tick(NOW + timedelta(minutes=14)))
+        assert "students" not in coordinator.api.calls
+
+        asyncio.run(coordinator._async_schedule_tick(NOW + timedelta(minutes=15)))
+        assert "students" in coordinator.api.calls

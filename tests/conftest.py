@@ -232,6 +232,13 @@ def _install_homeassistant_stubs() -> None:
     text.TextMode = TextMode
     text.TextEntity = TextEntity
 
+    select = _module("homeassistant.components.select")
+
+    class SelectEntity:
+        pass
+
+    select.SelectEntity = SelectEntity
+
     button = _module("homeassistant.components.button")
 
     class ButtonEntity:

@@ -36,7 +36,7 @@
         "data": {
           "gps_poll_seconds": "Seconds between position checks",
           "geo_alert_poll_seconds": "Seconds between geo alert checks",
-          "roster_refresh_minutes": "Minutes between schedule re-reads while a trip is running (picks up a bus substitution)",
+          "roster_refresh_minutes": "Minutes between schedule re-reads during trips and school hours (picks up a bus substitution or a published delay)",
           "substitution_notification": "Raise a notification when the bus is substituted",
           "announcement_poll_minutes": "Minutes between announcement checks",
           "announcement_lead_hours": "Hours before the first trip to start checking announcements",
@@ -96,6 +96,20 @@
       },
       "announcement_time": {
         "name": "Announcement time"
+      }
+    },
+    "select": {
+      "delayed_start": {
+        "name": "Delayed start",
+        "state": {
+          "0": "None",
+          "30": "30 minutes",
+          "60": "1 hour",
+          "90": "1 hour 30 minutes",
+          "120": "2 hours",
+          "150": "2 hours 30 minutes",
+          "180": "3 hours"
+        }
       }
     }
   }
